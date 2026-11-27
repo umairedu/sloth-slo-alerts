@@ -1,0 +1,29 @@
+# Spring Boot services with Micrometer, scraped by Prometheus.
+# application.yaml on each service:
+#   management.metrics.tags.application: ${spring.application.name}
+#   management.metrics.distribution.slo.http.server.requests: 250ms,500ms,1s,2s
+services:
+  - orders
+  - payments
+  - name: invoices
+    objective: 99.5
+    latencySeconds: "2.0"
+  - name: notifications
+    minRequestsPerHour: 30
+
+defaults:
+  latencySeconds: "0.5"
+
+metric:
+  name: http_server_requests_seconds
+  serviceLabel: application
+  statusLabel: status
+  routeLabel: uri
+  buckets: ["0.25", "0.5", "1.0", "2.0"]
+
+excludeRoutes: "/actuator.*"
+
+labels:
+  team: payments
+
+runbookUrl: https://wiki.example.com/runbooks/slo

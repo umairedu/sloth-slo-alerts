@@ -1,0 +1,78 @@
+{{- $m := .Values.metric }}
+{{- $w := "{{.window}}" }}
+{{- range .Values.services }}
+{{- $c := deepCopy $.Values.defaults }}
+{{- /* not merge: it treats 0 as unset, and minRequestsPerHour: 0 is a real value */}}
+{{- range $k, $v := ternary (dict "name" .) . (kindIs "string" .) }}{{ $_ := set $c $k $v }}{{ end }}
+{{- $le := toString $c.latencySeconds }}
+{{- if not (has $le $m.buckets) }}
+{{- fail (printf "%s: latencySeconds %q is not one of metric.buckets %v. Prometheus matches le as a string, so this SLO would measure nothing." $c.name $le $m.buckets) }}
+{{- end }}
+{{- $sel := printf "%s=%q,%s!~%q" $m.serviceLabel $c.name $m.routeLabel $.Values.excludeRoutes }}
+{{- $total := printf "sum(rate(%s_count{%s}[%s]))" $m.name $sel $w }}
+{{- $failed := printf "sum(rate(%s_count{%s,%s=~\"5..\"}[%s]))" $m.name $sel $m.statusLabel $w }}
+{{- $slow := printf "(%s - sum(rate(%s_bucket{%s,le=%q}[%s])))" $total $m.name $sel $le $w }}
+{{- $floor := printf "%s * 3600 >= %v" $total $c.minRequestsPerHour }}
+{{- $count := "{{ with query `%s` }}{{ . | first | value | printf \"%%.0f\" }}{{ else }}0{{ end }}" }}
+{{- $all := printf "sum(increase(%s_count{%s}[RANGE]))" $m.name $sel }}
+{{- $all5xx := printf "sum(increase(%s_count{%s,%s=~\"5..\"}[RANGE]))" $m.name $sel $m.statusLabel }}
+{{- $allSlow := printf "%s - sum(increase(%s_bucket{%s,le=%q}[RANGE]))" $all $m.name $sel $le }}
+---
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: {{ $c.name }}
+  labels:
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    {{- with $.Values.prometheusRuleLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  service: {{ $c.name }}
+  {{- with $.Values.labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  slos:
+    {{- range $slo := list "availability" "latency" }}
+    {{- $errors := ternary $failed $slow (eq $slo "availability") }}
+    {{- $bad := ternary $all5xx $allSlow (eq $slo "availability") }}
+    {{- $what := ternary "returned 5xx" (printf "took longer than %ss" $le) (eq $slo "availability") }}
+    - name: requests-{{ $slo }}
+      objective: {{ $c.objective }}
+      description: {{ ternary "Requests that don't return 5xx" (printf "Requests that finish within %ss" $le) (eq $slo "availability") | quote }}
+      sli:
+        raw:
+          # Below the floor the window reads 0, not absent and not 0/0, so one
+          # failed request on a quiet service can't page and the budget never turns NaN.
+          errorRatioQuery: |
+            (
+              ({{ $errors }} / {{ $total }})
+              and
+              {{ $floor }}
+            )
+            or vector(0)
+      alerting:
+        name: SLO{{ title $slo }}Burn
+        annotations:
+          runbook_url: {{ $.Values.runbookUrl }}
+        pageAlert:
+          labels:
+            severity: page
+          annotations:
+            summary: {{ $c.name }} is burning its {{ $slo }} budget fast
+            description: >-
+              ~{{ printf $count (replace "RANGE" "1h" $bad) }} of
+              ~{{ printf $count (replace "RANGE" "1h" $all) }} requests to {{ $c.name }}
+              {{ $what }} in the last hour.
+        ticketAlert:
+          labels:
+            severity: ticket
+          annotations:
+            summary: {{ $c.name }} is slowly burning its {{ $slo }} budget
+            description: >-
+              ~{{ printf $count (replace "RANGE" "6h" $bad) }} of
+              ~{{ printf $count (replace "RANGE" "6h" $all) }} requests to {{ $c.name }}
+              {{ $what }} in the last 6 hours.
+    {{- end }}
+{{- end }}

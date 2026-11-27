@@ -1,0 +1,5 @@
+services:
+  - checkout
+  - catalog
+  - name: export
+    latencySeconds: "2.5"

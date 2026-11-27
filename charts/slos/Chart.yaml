@@ -1,0 +1,7 @@
+apiVersion: v2
+name: slos
+description: Availability and latency SLOs for Sloth, one line per service, with a traffic floor for quiet services
+type: application
+version: 1.0.0
+home: https://github.com/umairedu/sloth-slo-alerts
+keywords: [slo, sloth, prometheus, error-budget, burn-rate]

@@ -1,0 +1,35 @@
+# One entry per service. A plain name uses the defaults below,
+# a map can change objective, latencySeconds or minRequestsPerHour.
+services: []
+#  - checkout
+#  - name: export
+#    latencySeconds: "2.5"
+
+defaults:
+  objective: 99.9
+  # Must be one of metric.buckets, written exactly the same way.
+  latencySeconds: "1.0"
+  # Below this many requests per hour in a window, the SLI reads 0 for that window.
+  minRequestsPerHour: 100
+
+# The request duration histogram your services already export.
+metric:
+  name: http_server_request_duration_seconds
+  serviceLabel: service_name
+  statusLabel: http_response_status_code
+  routeLabel: http_route
+  # The le values as Prometheus stores them. Prometheus 3 writes 1 as "1.0".
+  buckets: ["0.005", "0.01", "0.025", "0.05", "0.075", "0.1", "0.25", "0.5", "0.75", "1.0", "2.5", "5.0", "7.5", "10.0"]
+
+# Requests on these routes never count, so health probes don't fill the SLI.
+excludeRoutes: "/health.*|/ready.*|/metrics"
+
+# Added to every SLO, and from there to every rule and alert.
+labels: {}
+
+# Labels on the PrometheusServiceLevel objects. Sloth copies them onto the
+# PrometheusRule it generates, which is what your Prometheus selects on.
+# For kube-prometheus-stack: {release: <its release name>}.
+prometheusRuleLabels: {}
+
+runbookUrl: https://github.com/umairedu/sloth-slo-alerts/blob/main/runbooks/slo-burn.md
