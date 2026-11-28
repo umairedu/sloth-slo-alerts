@@ -1,0 +1,35 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: fakesvc
+  labels: {release: kps}
+spec:
+  namespaceSelector: {any: true}
+  selector:
+    matchLabels: {fakesvc: "true"}
+  podMetricsEndpoints: [{port: http}]
+---
+# checkout and catalog get about 10 requests a second. The quiet ones get
+# one request every 6 minutes, a few hundred times less than the others.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load
+spec:
+  selector:
+    matchLabels: {app: load}
+  template:
+    metadata:
+      labels: {app: load}
+    spec:
+      containers:
+        - name: load
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              hit() { while true; do wget -q -O /dev/null "http://$1/api"; sleep "$2"; done; }
+              hit checkout 0.1 & hit catalog 0.1 &
+              hit quiet 360 & hit quiet-nofloor 360 &
+              wait

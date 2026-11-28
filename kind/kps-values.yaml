@@ -1,0 +1,50 @@
+# kube-prometheus-stack, trimmed to what the demo needs.
+fullnameOverride: kps
+defaultRules: {create: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeProxy: {enabled: false}
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 30s
+    # Left at the default on purpose: only rules and monitors labelled
+    # release=kps are loaded. The SLOs carry that label (see slos.yaml).
+
+alertmanager:
+  config:
+    route:
+      receiver: ticket
+      group_by: [alertname, sloth_service, sloth_slo]
+      routes:
+        - matchers: ['severity="page"']
+          receiver: page
+    inhibit_rules:
+      # A page already says it; the ticket for the same SLO is noise.
+      - source_matchers: ['severity="page"']
+        target_matchers: ['severity="ticket"']
+        equal: [sloth_service, sloth_slo]
+    # Point these at Slack, PagerDuty or email in a real cluster.
+    receivers:
+      - name: page
+      - name: ticket
+
+grafana:
+  grafana.ini:
+    auth.anonymous: {enabled: true, org_role: Viewer}
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: slos
+          folder: SLOs
+          type: file
+          options: {path: /var/lib/grafana/dashboards/slos}
+  dashboards:
+    slos:
+      sloth-high-level: {gnetId: 14643, revision: 2, datasource: Prometheus}
+      sloth-detail: {gnetId: 14348, revision: 5, datasource: Prometheus}

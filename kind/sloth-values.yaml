@@ -1,0 +1,12 @@
+# A git-sync sidecar that pulls plugins from GitHub. Not needed for raw SLIs.
+commonPlugins:
+  enabled: false
+securityContext:
+  pod:
+    runAsNonRoot: true
+    runAsUser: 65534
+    seccompProfile: {type: RuntimeDefault}
+  container:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: {drop: [ALL]}

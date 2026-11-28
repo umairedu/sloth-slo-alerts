@@ -1,0 +1,36 @@
+# One demo service. up.sh fills in the placeholders for each one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: __NAME__
+  labels: {app: __NAME__, fakesvc: "true"}
+spec:
+  selector:
+    matchLabels: {app: __NAME__}
+  template:
+    metadata:
+      labels: {app: __NAME__, fakesvc: "true"}
+    spec:
+      containers:
+        - name: app
+          image: fakesvc:dev
+          env:
+            - {name: SERVICE_NAME, value: __NAME__}
+            - {name: FAIL, value: "__FAIL__"}
+            - {name: SLOW, value: "__SLOW__"}
+          ports: [{name: http, containerPort: 8080}]
+          # Probes hit /healthz every few seconds. The SLOs leave that route out.
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: __NAME__
+spec:
+  selector: {app: __NAME__}
+  ports: [{port: 80, targetPort: http}]

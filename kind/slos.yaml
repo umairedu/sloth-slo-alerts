@@ -1,0 +1,11 @@
+# kube-prometheus-stack only loads rules labelled with its release name.
+prometheusRuleLabels:
+  release: kps
+
+services:
+  - checkout
+  - catalog
+  - quiet
+  # The same traffic as quiet, without the floor, to compare.
+  - name: quiet-nofloor
+    minRequestsPerHour: 0
