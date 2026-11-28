@@ -1,0 +1,83 @@
+# test.sh generates .build/rules.yaml from busy-and-quiet-values.yaml and copies this file next to it.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  # busy: 10 requests a second, 5% of them fail.
+  # quiet and quiet-nofloor: one request every 10 minutes, and it fails.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{service_name="busy",http_route="/api",http_response_status_code="200"}'
+        values: '0+570x40'
+      - series: 'http_server_request_duration_seconds_count{service_name="busy",http_route="/api",http_response_status_code="500"}'
+        values: '0+30x40'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="busy",http_route="/api",http_response_status_code="200",le="1.0"}'
+        values: '0+570x40'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="busy",http_route="/api",http_response_status_code="500",le="1.0"}'
+        values: '0+30x40'
+      - series: 'http_server_request_duration_seconds_count{service_name="busy",http_route="/healthz",http_response_status_code="503"}'
+        values: '0+600x40'
+      - series: 'http_server_request_duration_seconds_count{service_name="quiet",http_route="/api",http_response_status_code="500"}'
+        values: '0x9 1x9 2x9 3x9'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="quiet",http_route="/api",http_response_status_code="500",le="1.0"}'
+        values: '0x9 1x9 2x9 3x9'
+      - series: 'http_server_request_duration_seconds_count{service_name="quiet-nofloor",http_route="/api",http_response_status_code="500"}'
+        values: '0x9 1x9 2x9 3x9'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="quiet-nofloor",http_route="/api",http_response_status_code="500",le="1.0"}'
+        values: '0x9 1x9 2x9 3x9'
+
+    alert_rule_test:
+      # busy pages (and opens a ticket, which Alertmanager inhibits). Of the two
+      # quiet services, only the one without a floor pages, on one failed request.
+      - eval_time: 12m
+        alertname: SLOAvailabilityBurn
+        exp_alerts:
+          - exp_labels: {severity: page, sloth_severity: page, sloth_id: busy-requests-availability, sloth_service: busy, sloth_slo: requests-availability}
+            exp_annotations:
+              summary: busy is burning its availability budget fast
+              description: ~360 of ~7200 requests to busy returned 5xx in the last hour.
+              runbook_url: https://github.com/umairedu/sloth-slo-alerts/blob/main/runbooks/slo-burn.md
+              title: (page) busy requests-availability SLO error budget burn rate is too fast.
+          - exp_labels: {severity: ticket, sloth_severity: ticket, sloth_id: busy-requests-availability, sloth_service: busy, sloth_slo: requests-availability}
+            exp_annotations:
+              summary: busy is slowly burning its availability budget
+              description: ~360 of ~7200 requests to busy returned 5xx in the last 6 hours.
+              runbook_url: https://github.com/umairedu/sloth-slo-alerts/blob/main/runbooks/slo-burn.md
+              title: (ticket) busy requests-availability SLO error budget burn rate is too fast.
+          - exp_labels: {severity: page, sloth_severity: page, sloth_id: quiet-nofloor-requests-availability, sloth_service: quiet-nofloor, sloth_slo: requests-availability}
+            exp_annotations:
+              summary: quiet-nofloor is burning its availability budget fast
+              description: ~1 of ~1 requests to quiet-nofloor returned 5xx in the last hour.
+              runbook_url: https://github.com/umairedu/sloth-slo-alerts/blob/main/runbooks/slo-burn.md
+              title: (page) quiet-nofloor requests-availability SLO error budget burn rate is too fast.
+          - exp_labels: {severity: ticket, sloth_severity: ticket, sloth_id: quiet-nofloor-requests-availability, sloth_service: quiet-nofloor, sloth_slo: requests-availability}
+            exp_annotations:
+              summary: quiet-nofloor is slowly burning its availability budget
+              description: ~1 of ~1 requests to quiet-nofloor returned 5xx in the last 6 hours.
+              runbook_url: https://github.com/umairedu/sloth-slo-alerts/blob/main/runbooks/slo-burn.md
+              title: (ticket) quiet-nofloor requests-availability SLO error budget burn rate is too fast.
+      # Every request is under 1.0s, so no latency alerts.
+      - eval_time: 30m
+        alertname: SLOLatencyBurn
+        exp_alerts: []
+
+    promql_expr_test:
+      # /healthz returns 503 all the time on busy. It's excluded, so the error
+      # ratio is the 5% from /api and not 52%.
+      - expr: slo:sli_error:ratio_rate5m{sloth_service="busy",sloth_slo="requests-availability"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate5m{sloth_id="busy-requests-availability",sloth_service="busy",sloth_slo="requests-availability",sloth_window="5m"}'
+            value: 0.05
+      # Without a floor, every empty 5m window is 0/0, and one NaN makes the
+      # 30 day average NaN. With the floor, the budget stays readable.
+      - expr: slo:period_error_budget_remaining:ratio{sloth_service="quiet",sloth_slo="requests-availability"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'slo:period_error_budget_remaining:ratio{sloth_id="quiet-requests-availability",sloth_service="quiet",sloth_slo="requests-availability",sloth_window="30d"}'
+            value: 1
+      # NaN != NaN is the only way to match NaN in PromQL.
+      - expr: count(slo:period_error_budget_remaining:ratio{sloth_service="quiet-nofloor",sloth_slo="requests-availability"} != slo:period_error_budget_remaining:ratio)
+        eval_time: 40m
+        exp_samples:
+          - value: 1

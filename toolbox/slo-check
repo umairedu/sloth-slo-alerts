@@ -1,0 +1,32 @@
+#!/bin/sh
+# Renders the slos chart with your values and checks what Sloth makes of it.
+# usage: slo-check [-o rules.yaml] values.yaml [more-values.yaml ...]
+set -eu
+
+out=""
+if [ "${1:-}" = "-o" ]; then out=$2; shift 2; fi
+[ $# -gt 0 ] || { echo "usage: slo-check [-o rules.yaml] values.yaml ..." >&2; exit 2; }
+
+chart=${CHART:-/chart}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Unquoted on purpose: the GitHub Action passes all files as one string.
+args=""
+for f in $*; do args="$args -f $f"; done
+
+# shellcheck disable=SC2086
+helm template slos "$chart" $args > "$tmp/slos.yaml"
+sloth validate --no-log -i "$tmp/slos.yaml"
+sloth generate --no-log -i "$tmp/slos.yaml" -o "$tmp/rules.yaml"
+
+# Sloth writes one PrometheusRule per service; promtool wants plain rule groups.
+yq ea '. as $r ireduce ({}; .groups += $r.spec.groups)' "$tmp/rules.yaml" > "$tmp/groups.yaml"
+# Every service shares the same alert names on purpose (the labels come from the
+# expression), which promtool's duplicate lint can't see.
+promtool check rules --lint=none "$tmp/groups.yaml" > /dev/null
+
+[ -z "$out" ] || cp "$tmp/groups.yaml" "$out"
+echo "ok: $(yq ea '[.spec.service] | length' "$tmp/slos.yaml") services," \
+  "$(yq ea '[.spec.slos[]] | length' "$tmp/slos.yaml") SLOs," \
+  "$(yq '[.groups[].rules[]] | length' "$tmp/groups.yaml") rules"

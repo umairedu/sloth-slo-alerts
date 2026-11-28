@@ -1,0 +1,5 @@
+services:
+  - busy
+  - quiet
+  - name: quiet-nofloor
+    minRequestsPerHour: 0
