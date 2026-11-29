@@ -1,0 +1,16 @@
+name: SLO check
+description: Render the slos chart with your values and check every SLO with Sloth and promtool
+author: umairedu
+branding:
+  icon: activity
+  color: orange
+
+inputs:
+  values:
+    description: Values file(s) for the slos chart, relative to the repo root, separated by spaces
+    default: slos.yaml
+
+runs:
+  using: docker
+  image: docker://docker.io/umairedu/sloth-slo-alerts:1
+  args: ["${{ inputs.values }}"]
